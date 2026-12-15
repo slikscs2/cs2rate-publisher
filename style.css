@@ -1,0 +1,31 @@
+:root{color-scheme:dark;--bg:#0b141a;--panel:#13242b;--text:#eef6f7;--muted:#b1c6cd;--accent:#65efd6;--line:#31505a;font-family:"Segoe UI",system-ui,sans-serif}
+*,*::before,*::after{box-sizing:border-box}
+body{margin:0;background:radial-gradient(ellipse at 75% 4%,#15454a 0,transparent 45rem),var(--bg);color:var(--text);line-height:1.55}
+a{color:inherit;text-underline-offset:.2em}
+a:focus-visible{outline:2px solid var(--accent);outline-offset:.25rem}
+.shell{width:min(1200px,100% - 3rem);margin-inline:auto}
+.top,.footer{display:flex;justify-content:space-between;align-items:center;gap:1.5rem;padding-block:1.2rem;border-bottom:1px solid var(--line)}
+.brand{font-weight:750;letter-spacing:.08em;text-decoration:none}
+.nav-link,.footer{font-size:.875rem;color:var(--muted)}
+.intro{display:grid;grid-template-columns: minmax(0,.92fr) minmax(0,1.08fr);align-items:center;gap:clamp(1.5rem,5vw,4rem);padding-block:clamp(3rem,9vw,7.5rem);border-bottom:1px solid var(--line)}
+.platform{color:var(--accent);font-size:.95rem;margin:0 0 .7rem}
+h1,h2,.features dt{line-height:1.13}
+h1{font-size:clamp(3rem,7vw,6.6rem);letter-spacing:-.07em;margin:0}
+h1 span{display:block;color:var(--accent)}
+.lead{font-size:clamp(1.02rem,2vw,1.35rem);color:var(--muted);max-width:36ch;margin:1.3rem 0 1.8rem}
+.cta{display:inline-flex;padding:.8rem 1rem;border-radius:.45rem;background:var(--accent);color:#08211e;font-weight:700;text-decoration:none}
+.cta:hover{background:#a5f8e9}
+figure{margin:0;background:var(--panel);border:1px solid #53868c;border-radius:.8rem;overflow:hidden;box-shadow:0 1rem 3rem #0005}
+img{display:block;width:100%;height:auto}
+.feature-section{padding-block:clamp(2rem,6vw,4.5rem)}
+h2{font-size:clamp(1.55rem,4vw,2.4rem);margin:0 0 1rem;letter-spacing:-.03em}
+.features{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1.4rem;margin:1.7rem 0 0}
+.features div{border-top:2px solid var(--line);padding-top:1rem}
+.features dt{font-size:1.15rem;font-weight:700}
+.features dd,.authorship p{color:var(--muted);margin:.55rem 0 0}
+.authorship{padding:1.5rem 1.6rem;background:var(--panel);border-left:3px solid var(--accent);margin-bottom:3rem}
+.authorship h2{margin-bottom:.55rem;font-size:1.35rem}
+.authorship p{max-width:70ch}
+.authorship a{color:var(--accent)}
+.footer{border-top:1px solid var(--line);border-bottom:0}
+@media(max-width:760px){.shell{width:min(100% - 2rem,580px)}.intro,.features{grid-template-columns:1fr}.intro{padding-block:3rem}.footer{align-items:flex-start}}
