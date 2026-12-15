@@ -2,20 +2,46 @@
 
 **Приложение для Windows, разработанное для проекта [CS2RATE.PRO](https://cs2rate.pro/).**
 
-Подготовь объявление об обмене скинами, добавь скриншоты, настрой площадки и проверяй результаты отправок.
+CS2RATE Publisher помогает подготовить объявление об обмене скинами, добавить скриншоты, выбрать площадки и отслеживать результаты публикаций.
 
-[Официальная страница приложения](https://cs2rate.pro/app) · [Презентация проекта](https://slikscs2.github.io/cs2rate-publisher/)
+[![Скачать для Windows](https://img.shields.io/badge/Скачать%20для%20Windows-ZIP-007d72?style=for-the-badge)](https://github.com/slikscs2/cs2rate-publisher/releases/latest/download/CS2RATE_Publisher_Windows.zip)
 
-![Интерфейс CS2RATE Publisher](publisher.png)
+[Скачать для ПК](https://github.com/slikscs2/cs2rate-publisher/releases/latest/download/CS2RATE_Publisher_Windows.zip) · [Исходники ZIP](https://github.com/slikscs2/cs2rate-publisher/releases/latest/download/CS2RATE_Publisher_Rust_Source.zip) · [Обновления](updates/) · [Страница проекта](https://slikscs2.github.io/cs2rate-publisher/)
 
-| Раздел | Что в нём |
+![Главная страница CS2RATE Publisher](publisher.png)
+
+## Установка на Windows
+
+1. Скачай [архив для Windows](https://github.com/slikscs2/cs2rate-publisher/releases/latest/download/CS2RATE_Publisher_Windows.zip).
+2. Распакуй архив в постоянную папку и запусти **CS2RATE Publisher.exe**. Нужен установленный Google Chrome или Microsoft Edge. Rust и Python для запуска готовой сборки не требуются.
+3. При обновлении закрой старую версию перед запуском новой. Настройки и браузерные профили хранятся в `%LOCALAPPDATA%\CS2TradePublisher`.
+
+## Как пользоваться
+
+- **Главная.** Напиши объявление, добавь ссылку на обмен и скриншоты. Укажи чаты Telegram, группы Facebook и группы Steam.
+- **Настройки.** Для Telegram укажи API ID и API Hash, затем войди по QR-коду или номеру телефона. Для Facebook нажми «Войти в Facebook» и заверши вход в открывшемся браузере.
+- **Steam.** В настройках можно создать до восьми отдельных браузерных профилей. Используй свои дополнительные аккаунты и не заходи с основного. Вводи логин, пароль и Steam Guard на странице Steam. На главной назначь профиль каждой группе и нажми «Открыть все группы Steam». Приложение заполнит доступные формы. Проверь текст и нажми «Опубликовать» в Steam.
+- **Таймер.** Укажи время первого запуска и интервал. Если первое время пустое, цикл начинается сразу. Для работы по расписанию оставь приложение открытым.
+- **Аналитика.** Здесь находятся журнал отправок и фильтры ошибок, успешных публикаций и модерации.
+
+Если Steam не показал форму, проверь вход и право публиковать в группе. Если окно профиля уже было открыто отдельно, закрой его и повтори «Открыть все группы Steam».
+
+## Исходники и сборка
+
+| Путь | Содержимое |
 | --- | --- |
-| Главная | Текст объявления, ссылка на обмен, скриншоты и список площадок |
-| Аналитика | Журнал отправок, ошибок и модерации |
-| Таймер | Первый запуск, интервал и черновики для Steam |
-| Настройки | Вход в Telegram и Facebook, до восьми браузерных профилей Steam |
+| [`src/`](src/) | Приложение на Rust и сценарии браузерных форм |
+| [`app_ui/`](app_ui/) | HTML, CSS и JavaScript интерфейса |
+| [`updates/`](updates/) | Журнал версий и ссылки на выпуски |
 
-В Steam выбери профиль для каждой группы и нажми **«Открыть все группы Steam»**. Приложение заполняет доступные формы. Текст и публикацию подтверждаешь сам в Steam.
+На Windows установи актуальный Rust MSVC и Visual Studio Build Tools с компонентами C++. Из корня репозитория в Developer PowerShell выполни:
+
+```powershell
+cargo build --release --locked
+cargo test --release --locked
+```
+
+Сборка появится в `target\release\cs2-trade-publisher.exe`.
 
 ## Авторство
 

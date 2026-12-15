@@ -1,0 +1,745 @@
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
+mod chrome;
+mod chrome_pipe;
+mod facebook;
+mod history;
+mod settings;
+mod steam;
+mod telegram;
+
+use anyhow::{Context, Result, bail, ensure};
+use axum::{
+    Json, Router,
+    extract::{Path as ExtractPath, State},
+    http::{HeaderMap, StatusCode, header},
+    response::{IntoResponse, Response},
+    routing::{get, post},
+};
+use chrono::{Local, NaiveTime, TimeDelta};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use settings::Settings;
+use std::{
+    collections::VecDeque,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, MutexGuard},
+    time::{Duration, Instant},
+};
+use tokio::sync::{Notify, oneshot};
+use tokio_util::sync::CancellationToken;
+
+#[derive(Clone)]
+struct App {
+    root: Arc<PathBuf>,
+    origin: Arc<str>,
+    inner: Arc<Mutex<Workspace>>,
+    isolated: bool,
+}
+
+struct Workspace {
+    config: Settings,
+    images_revision: u64,
+    logs: VecDeque<Value>,
+    job: Option<CancellationToken>,
+    verify: Option<Arc<Notify>>,
+    selecting: bool,
+    waiting: Option<(Instant, Instant)>,
+    publishing: bool,
+    status: String,
+    notice: Value,
+    qr: Value,
+    prompt: Option<(String, String, bool, oneshot::Sender<String>)>,
+    pending: usize,
+    steam_profiles: Value,
+    steam_drafts: Value,
+}
+
+impl App {
+    fn state(&self) -> MutexGuard<'_, Workspace> {
+        self.inner.lock().expect("workspace lock")
+    }
+
+    fn emit(&self, text: impl Into<String>, kind: &str) {
+        let text = text.into();
+        let publication_event = ["Steam ·", "Telegram", "Публикация в Telegram", "Facebook"]
+            .iter()
+            .any(|prefix| text.starts_with(prefix));
+        let now = Local::now();
+        let time = if publication_event {
+            now.format("%d.%m %H:%M:%S").to_string()
+        } else {
+            now.format("%H:%M:%S").to_string()
+        };
+        if publication_event {
+            if let Err(error) = history::write(&self.root, &time, &text, kind) {
+                eprintln!("Не удалось сохранить событие публикации: {error:#}");
+            }
+        }
+        let mut state = self.state();
+        if state.logs.len() >= 250 {
+            state.logs.pop_front();
+        }
+        state.logs.push_back(json!({
+            "time": time, "message": text, "kind": kind
+        }));
+    }
+
+    fn fail(&self, error: impl std::fmt::Display) {
+        let message = error.to_string();
+        self.emit(&message, "error");
+        self.notify(message);
+    }
+
+    fn notify(&self, message: String) {
+        self.state().notice = json!({"id": uuid::Uuid::new_v4().to_string(), "message": message});
+    }
+
+    fn refresh_pending(&self) {
+        match facebook::pending(&self.root) {
+            Ok(pending) => self.state().pending = pending,
+            Err(error) => self.emit(format!("Журнал Facebook: {error:#}"), "error"),
+        }
+    }
+
+    fn profile(&self) -> Result<PathBuf> {
+        let (_, browser) = chrome::executable()?;
+        Ok(self.root.join("facebook-browser").join(browser))
+    }
+
+    fn refresh_steam(&self) -> Result<()> {
+        let profiles = serde_json::to_value(steam::profiles(&self.root)?)?;
+        let drafts = serde_json::to_value(steam::drafts(&self.root)?)?;
+        let mut state = self.state();
+        state.steam_profiles = profiles;
+        state.steam_drafts = drafts;
+        Ok(())
+    }
+
+    fn save(&self, config: Settings) -> Result<()> {
+        config.save(&self.root, !self.isolated)?;
+        self.state().config = config;
+        Ok(())
+    }
+
+    fn form(&self, form: Option<Settings>) -> Result<Settings> {
+        let mut config = form.context("Настройки не получены.")?;
+        config.images = self.state().config.images.clone();
+        Ok(config)
+    }
+
+    fn begin(&self, label: &str) -> Result<CancellationToken> {
+        let mut state = self.state();
+        ensure!(state.job.is_none(), "Сначала остановите текущую операцию.");
+        let token = CancellationToken::new();
+        state.job = Some(token.clone());
+        state.status = label.into();
+        Ok(token)
+    }
+
+    fn finish(&self) {
+        let mut state = self.state();
+        state.job = None;
+        state.verify = None;
+        state.waiting = None;
+        state.publishing = false;
+        state.qr = Value::Null;
+        state.prompt = None;
+        state.status = "Готово к настройке".into();
+    }
+
+    async fn ask(&self, text: &str, masked: bool, cancel: &CancellationToken) -> Result<String> {
+        let (sender, receiver) = oneshot::channel();
+        self.state().prompt = Some((
+            uuid::Uuid::new_v4().to_string(),
+            text.into(),
+            masked,
+            sender,
+        ));
+        tokio::select! {
+            _ = cancel.cancelled() => bail!("Вход отменён."),
+            answer = receiver => {
+                let answer = answer?;
+                Ok(if masked { answer } else { answer.trim().to_owned() })
+            }
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct Action {
+    action: String,
+    form: Option<Settings>,
+    index: Option<usize>,
+    revision: Option<u64>,
+    by_phone: Option<bool>,
+    id: Option<String>,
+    value: Option<String>,
+    profile: Option<uuid::Uuid>,
+    label: Option<String>,
+    confirmed: Option<bool>,
+    draft: Option<i64>,
+    url: Option<String>,
+    targets: Option<Vec<steam::Target>>,
+    body: Option<String>,
+}
+
+fn app_header(headers: &HeaderMap) -> bool {
+    headers
+        .get("x-desktop-ui")
+        .and_then(|value| value.to_str().ok())
+        == Some("1")
+}
+
+async fn read_state(State(app): State<App>, headers: HeaderMap) -> Response {
+    if !app_header(&headers) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let state = app.state();
+    let (progress, countdown) = state
+        .waiting
+        .map(|(start, end)| {
+            let seconds = end.saturating_duration_since(Instant::now()).as_secs();
+            let denominator = (end - start).as_secs_f64().max(1.0);
+            let fraction =
+                1.0 - end.saturating_duration_since(Instant::now()).as_secs_f64() / denominator;
+            (
+                fraction.clamp(0.0, 1.0),
+                format!(
+                    "{:02}:{:02}:{:02}",
+                    seconds / 3600,
+                    seconds / 60 % 60,
+                    seconds % 60
+                ),
+            )
+        })
+        .unwrap_or_default();
+    let phase = if state.publishing {
+        "publishing"
+    } else if state.waiting.is_some() {
+        "waiting"
+    } else {
+        "idle"
+    };
+    let mut config = serde_json::to_value(&state.config).expect("settings serialize");
+    config
+        .as_object_mut()
+        .expect("settings object")
+        .remove("images");
+    Json(json!({
+        "settings": config, "image_revision": state.images_revision,
+        "images": state.config.images.iter().map(|path| path.file_name().unwrap_or_default().to_string_lossy()).collect::<Vec<_>>(),
+        "status": state.status, "phase": phase, "progress": progress, "countdown": countdown,
+        "motion": true, "logs": state.logs, "notice": state.notice, "feedback": "",
+        "busy": state.job.is_some(), "publishing": state.publishing, "pending": state.pending,
+        "steam_profiles": state.steam_profiles, "steam_drafts": state.steam_drafts,
+        "can_verify": state.job.is_none() || state.verify.is_some(),
+        "qr": state.qr, "prompt": state.prompt.as_ref().map(|(id, text, masked, _)| (id, text, masked))
+    })).into_response()
+}
+
+async fn handle(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Json(action): Json<Action>,
+) -> StatusCode {
+    if !app_header(&headers)
+        || headers.get(header::ORIGIN).and_then(|v| v.to_str().ok()) != Some(&app.origin)
+    {
+        return StatusCode::FORBIDDEN;
+    }
+    let result = if action.action == "steam_open_all" {
+        let worker = app.clone();
+        tokio::task::spawn_blocking(move || dispatch(&worker, action))
+            .await
+            .unwrap_or_else(|error| Err(error.into()))
+    } else {
+        dispatch(&app, action)
+    };
+    if let Err(error) = result {
+        app.fail(format!("{error:#}"));
+    }
+    StatusCode::NO_CONTENT
+}
+
+fn dispatch(app: &App, request: Action) -> Result<()> {
+    match request.action.as_str() {
+        "steam_add" => steam::add(
+            app,
+            request.label.as_deref().unwrap_or_default(),
+            request.confirmed == Some(true),
+        )?,
+        "steam_signin" | "steam_open_account" => steam::open_profile(
+            app,
+            request.profile.context("Выберите профиль Steam.")?,
+            request.action == "steam_signin",
+        )?,
+        "steam_open_group" => steam::open_group(
+            app,
+            request.profile.context("Выберите профиль Steam.")?,
+            request.url.as_deref().context("Укажите группу Steam.")?,
+        )?,
+        "steam_open_all" => {
+            let body = request.body.as_deref().unwrap_or_default().trim();
+            ensure!(
+                !body.is_empty() && body.chars().count() <= 16_000,
+                "Добавьте текст объявления до 16 000 символов."
+            );
+            let count = steam::open_all(app, request.targets.as_deref().unwrap_or_default(), body)?;
+            app.notify(format!(
+                "Заполнено форм Steam: {count}. Проверьте текст и опубликуйте в Steam."
+            ));
+        }
+        "steam_remove" => {
+            ensure!(
+                !app.state()
+                    .config
+                    .steam_targets
+                    .iter()
+                    .any(|target| Some(target.profile) == request.profile),
+                "Сначала уберите группы этого профиля на главной и сохраните настройки."
+            );
+            steam::remove(app, request.profile.context("Выберите профиль Steam.")?)?;
+        }
+        "steam_open_draft" => steam::open_draft(app, request.draft.context("Выберите черновик.")?)?,
+        "steam_close_draft" => {
+            steam::close_draft(app, request.draft.context("Выберите черновик.")?)?
+        }
+        "about_site" => {
+            std::process::Command::new("explorer.exe")
+                .arg("https://cs2rate.pro/")
+                .spawn()?;
+        }
+        "save" => {
+            app.save(app.form(request.form)?)?;
+            app.emit("Настройки сохранены.", "success");
+        }
+        "choose" => {
+            let mut state = app.state();
+            if state.selecting {
+                return Ok(());
+            }
+            state.selecting = true;
+            drop(state);
+            let app = app.clone();
+            tokio::spawn(async move {
+                let paths = tokio::task::spawn_blocking(|| {
+                    rfd::FileDialog::new()
+                        .set_title("Выберите скриншоты")
+                        .add_filter("Изображения", &["png", "jpg", "jpeg"])
+                        .pick_files()
+                })
+                .await;
+                let mut state = app.state();
+                state.selecting = false;
+                if let Ok(Some(paths)) = paths {
+                    let before = state.config.images.len();
+                    for path in paths {
+                        if !state.config.images.contains(&path) {
+                            state.config.images.push(path);
+                        }
+                    }
+                    if state.config.images.len() != before {
+                        state.images_revision += 1;
+                    }
+                }
+            });
+        }
+        "clear" | "remove" => {
+            let mut state = app.state();
+            if request.action == "clear" {
+                state.config.images.clear();
+            } else if let Some(index) = request.index {
+                if request.revision != Some(state.images_revision)
+                    || index >= state.config.images.len()
+                {
+                    return Ok(());
+                }
+                state.config.images.remove(index);
+            }
+            state.images_revision += 1;
+        }
+        "answer" => {
+            let mut state = app.state();
+            if state
+                .prompt
+                .as_ref()
+                .is_some_and(|p| Some(&p.0) == request.id.as_ref())
+            {
+                if let Some((_, _, _, sender)) = state.prompt.take() {
+                    let _ = sender.send(request.value.unwrap_or_default());
+                }
+            }
+        }
+        "stop" => {
+            let mut state = app.state();
+            if let Some(job) = &state.job {
+                job.cancel();
+                state.status = "Остановка…".into();
+            }
+        }
+        "start" => {
+            let config = app.form(request.form)?;
+            let (minutes, first) = config.validate()?;
+            if config.steam_enabled {
+                let profiles = app.state().steam_profiles.clone();
+                for target in &config.steam_targets {
+                    ensure!(
+                        profiles.as_array().is_some_and(|items| items
+                            .iter()
+                            .any(|item| item["id"].as_str().and_then(|id| id.parse().ok())
+                                == Some(target.profile))),
+                        "Выберите существующий профиль для каждой группы Steam."
+                    );
+                }
+            }
+            let cancel = app.begin("Расписание запущено")?;
+            let verify = Arc::new(Notify::new());
+            if let Err(error) = app.save(config.clone()) {
+                app.finish();
+                return Err(error);
+            }
+            if config.facebook_enabled && !config.facebook.trim().is_empty() {
+                app.state().verify = Some(verify.clone());
+            }
+            let app = app.clone();
+            tokio::spawn(async move {
+                schedule(&app, config, minutes, first, &cancel, &verify).await;
+                app.finish();
+            });
+        }
+        "telegram" | "facebook" | "verify" => {
+            if request.action == "verify" {
+                if let Some(verify) = app.state().verify.clone() {
+                    verify.notify_one();
+                    return Ok(());
+                }
+            }
+            let config = if request.action == "facebook" {
+                None
+            } else {
+                Some(app.form(request.form)?)
+            };
+            if request.action == "telegram" {
+                config.as_ref().expect("telegram settings").api_id()?;
+            }
+            if request.action == "verify" {
+                let config = config.as_ref().expect("verification settings");
+                ensure!(
+                    config.facebook_enabled && !config.facebook.trim().is_empty(),
+                    "Включите Facebook и добавьте группу."
+                );
+            }
+            let cancel = app.begin("Подключение…")?;
+            let app = app.clone();
+            tokio::spawn(async move {
+                let result = match request.action.as_str() {
+                    "facebook" => facebook::login(&app, &cancel).await,
+                    "telegram" => {
+                        telegram::login(
+                            &app,
+                            config.as_ref().expect("telegram settings"),
+                            request.by_phone.unwrap_or(false),
+                            &cancel,
+                        )
+                        .await
+                    }
+                    _ => {
+                        let result = facebook::run(
+                            &app,
+                            config.as_ref().expect("verification settings"),
+                            true,
+                            &cancel,
+                        )
+                        .await;
+                        if result.is_ok() && !cancel.is_cancelled() {
+                            app.emit("Проверка отправок Facebook завершена.", "info");
+                        }
+                        result
+                    }
+                };
+                if let Err(error) = result {
+                    if !cancel.is_cancelled() {
+                        app.fail(format!("{error:#}"));
+                    }
+                }
+                app.refresh_pending();
+                app.finish();
+            });
+        }
+        _ => bail!("Неизвестная команда."),
+    }
+    Ok(())
+}
+
+async fn schedule(
+    app: &App,
+    config: Settings,
+    interval: u64,
+    first: Option<NaiveTime>,
+    cancel: &CancellationToken,
+    verify: &Notify,
+) {
+    let now = Local::now().naive_local();
+    let mut delay = first
+        .map(|first| {
+            let mut when = now.date().and_time(first);
+            if when <= now {
+                when += TimeDelta::days(1);
+            }
+            (when - now).to_std().unwrap_or_default()
+        })
+        .unwrap_or_default();
+    app.emit("Расписание запущено.", "info");
+    let check_facebook = config.facebook_enabled && !config.facebook.trim().is_empty();
+    let mut next_check = if first.is_some() {
+        Instant::now()
+    } else {
+        Instant::now() + Duration::from_secs(60)
+    };
+    let mut telegram_retry = Instant::now();
+    loop {
+        if cancel.is_cancelled() {
+            break;
+        }
+        if !delay.is_zero() {
+            let start = Instant::now();
+            let end = start + delay;
+            {
+                let mut state = app.state();
+                state.waiting = Some((start, end));
+                state.status = "До следующего запуска".into();
+            }
+            while Instant::now() < end && !cancel.is_cancelled() {
+                tokio::select! {
+                    biased;
+                    _ = cancel.cancelled() => break,
+                    _ = tokio::time::sleep_until(end.into()) => break,
+                    _ = async {
+                        tokio::select! {
+                            _ = tokio::time::sleep_until(next_check.into()) => (),
+                            _ = verify.notified() => (),
+                        }
+                    }, if check_facebook => {
+                        if let Err(error) = facebook::run(app, &config, true, cancel).await {
+                            if !cancel.is_cancelled() {
+                                app.emit(format!("Facebook · проверка продолжится · {error:#}"), "error");
+                            }
+                        }
+                        app.refresh_pending();
+                        next_check = Instant::now() + Duration::from_secs(60);
+                    }
+                }
+            }
+        }
+        if cancel.is_cancelled() {
+            break;
+        }
+        {
+            let mut state = app.state();
+            state.waiting = None;
+            state.publishing = true;
+            state.status = "Публикация…".into();
+        }
+        if config.steam_enabled && !config.steam_targets.is_empty() {
+            match steam::queue(app, &config) {
+                Ok(0) => (),
+                Ok(count) => app.emit(format!("Steam · подготовлено черновиков: {count}"), "info"),
+                Err(error) => app.emit(format!("Steam · ошибка подготовки: {error:#}"), "error"),
+            }
+        }
+        let telegram = async {
+            if config.telegram_enabled
+                && !config.telegram.trim().is_empty()
+                && Instant::now() >= telegram_retry
+            {
+                match telegram::publish(app, &config, cancel).await {
+                    Ok(Some(wait)) => telegram_retry = Instant::now() + wait,
+                    Ok(None) => (),
+                    Err(error) if !cancel.is_cancelled() => {
+                        app.emit(format!("Telegram: {error:#}"), "error")
+                    }
+                    Err(_) => (),
+                }
+            }
+        };
+        let facebook = async {
+            if check_facebook {
+                if let Err(error) = facebook::run(app, &config, false, cancel).await {
+                    if !cancel.is_cancelled() {
+                        app.emit(format!("Facebook: {error:#}"), "error");
+                    }
+                }
+            }
+            app.refresh_pending();
+        };
+        tokio::join!(telegram, facebook);
+        next_check = Instant::now() + Duration::from_secs(60);
+        app.state().publishing = false;
+        delay = Duration::from_secs(interval * 60);
+    }
+    app.emit("Расписание остановлено.", "info");
+}
+
+async fn thumbnail(
+    State(app): State<App>,
+    ExtractPath((revision, index)): ExtractPath<(u64, usize)>,
+) -> Response {
+    let path = {
+        let state = app.state();
+        if state.images_revision != revision {
+            return StatusCode::NOT_FOUND.into_response();
+        }
+        state.config.images.get(index).cloned()
+    };
+    let Some(path) = path else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let rendered = tokio::task::spawn_blocking(move || -> Result<Vec<u8>> {
+        let mut image = image::ImageReader::open(path)?.with_guessed_format()?;
+        let mut limits = image::Limits::default();
+        limits.max_image_width = Some(16384);
+        limits.max_image_height = Some(16384);
+        image.limits(limits);
+        let image = image.decode()?.thumbnail(320, 200);
+        let mut jpeg = Vec::new();
+        image.write_to(
+            &mut std::io::Cursor::new(&mut jpeg),
+            image::ImageFormat::Jpeg,
+        )?;
+        Ok(jpeg)
+    })
+    .await;
+    match rendered {
+        Ok(Ok(bytes)) => ([(header::CONTENT_TYPE, "image/jpeg")], bytes).into_response(),
+        _ => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+fn asset(content_type: &'static str, text: &'static str) -> impl IntoResponse {
+    ([(header::CONTENT_TYPE, content_type)], text)
+}
+
+async fn run() -> Result<()> {
+    let mut args = std::env::args_os().skip(1);
+    let mut serve = false;
+    let mut root = None;
+    while let Some(arg) = args.next() {
+        match arg.to_str() {
+            Some("--serve") => serve = true,
+            Some("--data-dir") => {
+                root = Some(PathBuf::from(
+                    args.next().context("Требуется путь после --data-dir.")?,
+                ))
+            }
+            _ => bail!("Неизвестный параметр запуска."),
+        }
+    }
+    let isolated = root.is_some();
+    let root = root.unwrap_or_else(|| {
+        PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default())
+            .join("CS2TradePublisher")
+    });
+    std::fs::create_dir_all(&root)?;
+    let root = std::path::absolute(root)?;
+    #[cfg(windows)]
+    let _instance_lock = {
+        use std::os::windows::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .share_mode(0)
+            .open(root.join("cs2-rust.lock"))
+            .context(
+                "Не удалось открыть папку данных. Проверьте, не запущена ли уже Rust-версия.",
+            )?
+    };
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let origin: Arc<str> = format!("http://{}", listener.local_addr()?).into();
+    let app = App {
+        inner: Arc::new(Mutex::new(Workspace {
+            config: Settings::load(&root)?,
+            images_revision: 1,
+            logs: history::load(&root).unwrap_or_default(),
+            selecting: false,
+            job: None,
+            verify: None,
+            waiting: None,
+            publishing: false,
+            status: "Готово к настройке".into(),
+            notice: Value::Null,
+            qr: Value::Null,
+            prompt: None,
+            pending: 0,
+            steam_profiles: json!([]),
+            steam_drafts: json!([]),
+        })),
+        root: Arc::new(root),
+        origin,
+        isolated,
+    };
+    app.emit("Укажите группы и нажмите «Запустить».", "info");
+    app.refresh_pending();
+    app.refresh_steam()?;
+    let token = format!("/{}", uuid::Uuid::new_v4().simple());
+    let pages = Router::new()
+        .route(&format!("{token}/"), get(|| async { asset("text/html; charset=utf-8", include_str!("../app_ui/index.html")) }))
+        .route(&format!("{token}/desktop.css"), get(|| async { asset("text/css; charset=utf-8", include_str!("../app_ui/desktop.css")) }))
+        .route(&format!("{token}/app.js"), get(|| async { asset("text/javascript; charset=utf-8", include_str!("../app_ui/app.js")) }))
+        .route(&format!("{token}/state"), get(read_state))
+        .route(&format!("{token}/action"), post(handle))
+        .route(&format!("{token}/thumb/{{revision}}/{{index}}"), get(thumbnail))
+        .with_state(app.clone())
+        .layer(axum::middleware::map_response(|mut response: Response| async move {
+            let headers = response.headers_mut();
+            headers.insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
+            headers.insert(header::X_CONTENT_TYPE_OPTIONS, "nosniff".parse().unwrap());
+            headers.insert(header::REFERRER_POLICY, "no-referrer".parse().unwrap());
+            headers.insert(header::CONTENT_SECURITY_POLICY, concat!(
+                "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; ",
+                "img-src 'self' data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
+            ).parse().unwrap());
+            response
+        }));
+    let url = format!("{}{token}/", app.origin);
+    if serve {
+        println!("{url}");
+        axum::serve(listener, pages).await?;
+    } else {
+        let ui_dir = tempfile::tempdir()?;
+        let argument = format!("--app={url}");
+        let mut browser = chrome::launch(ui_dir.path(), &[&argument, "--window-size=1440,1010"])?;
+        tokio::select! {
+            result = axum::serve(listener, pages) => result?,
+            result = browser.wait() => {
+                if let Some(job) = app.state().job.clone() { job.cancel(); }
+                result?;
+            },
+        }
+    }
+    Ok(())
+}
+
+fn write_error(path: &Path, error: &anyhow::Error) {
+    let _ = std::fs::write(path, format!("{error:#}\n"));
+    eprintln!("{error:#}");
+}
+
+#[tokio::main]
+async fn main() {
+    if let Err(error) = run().await {
+        write_error(
+            &std::env::temp_dir().join("cs2-trade-publisher-error.txt"),
+            &error,
+        );
+        if !std::env::args_os().any(|arg| arg == "--serve") {
+            rfd::MessageDialog::new()
+                .set_title("CS2RATE Publisher")
+                .set_description(format!("{error:#}"))
+                .set_level(rfd::MessageLevel::Error)
+                .show();
+        }
+        std::process::exit(1);
+    }
+}
