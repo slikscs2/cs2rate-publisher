@@ -3,7 +3,8 @@
 Сборки Windows и архивы исходников публикуются в [GitHub Releases](https://github.com/slikscs2/cs2rate-publisher/releases). Эта папка содержит журнал изменений.
 
 - [Последний выпуск](https://github.com/slikscs2/cs2rate-publisher/releases/latest)
-- [Скачать последнюю сборку для Windows](https://github.com/slikscs2/cs2rate-publisher/releases/latest/download/CS2RATE_Publisher_Windows.zip)
+- [Скачать последнюю версию EXE](https://github.com/slikscs2/cs2rate-publisher/releases/latest/download/CS2RATE_Publisher.exe)
+- [Скачать ZIP для Windows](https://github.com/slikscs2/cs2rate-publisher/releases/latest/download/CS2RATE_Publisher_Windows.zip)
 - [Скачать последнюю версию исходников](https://github.com/slikscs2/cs2rate-publisher/releases/latest/download/CS2RATE_Publisher_Rust_Source.zip)
 
 ## 2.5.2

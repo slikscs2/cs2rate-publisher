@@ -4,16 +4,16 @@
 
 CS2RATE Publisher помогает подготовить объявление об обмене скинами, добавить скриншоты, выбрать площадки и отслеживать результаты публикаций.
 
-[![Скачать для Windows](https://img.shields.io/badge/Скачать%20для%20Windows-ZIP-007d72?style=for-the-badge)](https://github.com/slikscs2/cs2rate-publisher/releases/latest/download/CS2RATE_Publisher_Windows.zip)
+[![Скачать для Windows](https://img.shields.io/badge/Скачать%20для%20Windows-EXE-007d72?style=for-the-badge)](https://github.com/slikscs2/cs2rate-publisher/releases/latest/download/CS2RATE_Publisher.exe)
 
-[Скачать для ПК](https://github.com/slikscs2/cs2rate-publisher/releases/latest/download/CS2RATE_Publisher_Windows.zip) · [Исходники ZIP](https://github.com/slikscs2/cs2rate-publisher/releases/latest/download/CS2RATE_Publisher_Rust_Source.zip) · [Обновления](updates/) · [Страница проекта](https://slikscs2.github.io/cs2rate-publisher/)
+[Скачать EXE](https://github.com/slikscs2/cs2rate-publisher/releases/latest/download/CS2RATE_Publisher.exe) · [Скачать ZIP](https://github.com/slikscs2/cs2rate-publisher/releases/latest/download/CS2RATE_Publisher_Windows.zip) · [Исходники ZIP](https://github.com/slikscs2/cs2rate-publisher/releases/latest/download/CS2RATE_Publisher_Rust_Source.zip) · [Обновления](updates/) · [Страница проекта](https://slikscs2.github.io/cs2rate-publisher/)
 
 ![Главная страница CS2RATE Publisher](publisher.png)
 
 ## Установка на Windows
 
-1. Скачай [архив для Windows](https://github.com/slikscs2/cs2rate-publisher/releases/latest/download/CS2RATE_Publisher_Windows.zip).
-2. Распакуй архив в постоянную папку и запусти **CS2RATE Publisher.exe**. Нужен установленный Google Chrome или Microsoft Edge. Rust и Python для запуска готовой сборки не требуются.
+1. Скачай [EXE](https://github.com/slikscs2/cs2rate-publisher/releases/latest/download/CS2RATE_Publisher.exe) и запусти файл напрямую. Если удобнее архив, скачай [ZIP](https://github.com/slikscs2/cs2rate-publisher/releases/latest/download/CS2RATE_Publisher_Windows.zip).
+2. Если скачал ZIP, распакуй его в постоянную папку и запусти **CS2RATE Publisher.exe**. Нужен установленный Google Chrome или Microsoft Edge. Rust и Python для запуска готовой сборки не требуются.
 3. При обновлении закрой старую версию перед запуском новой. Настройки и браузерные профили хранятся в `%LOCALAPPDATA%\CS2TradePublisher`.
 
 ## Как пользоваться
