@@ -24,6 +24,9 @@ pub struct Settings {
     pub hash: String,
     pub interval: String,
     pub first_run: String,
+    pub weekdays: Vec<u8>,
+    pub window_from: String,
+    pub window_to: String,
     pub startup: bool,
     #[serde(skip_serializing)]
     pub approved: bool,
@@ -45,6 +48,9 @@ impl Default for Settings {
             hash: String::new(),
             interval: "65".into(),
             first_run: String::new(),
+            weekdays: (0..7).collect(),
+            window_from: String::new(),
+            window_to: String::new(),
             startup: false,
             approved: false,
         }
@@ -154,6 +160,7 @@ impl Settings {
     }
 
     pub fn validate(&self) -> Result<(u64, Option<chrono::NaiveTime>)> {
+        crate::calendar::Window::parse(self)?;
         ensure!(
             self.approved,
             "Подтвердите, что группы и чаты разрешают публикации."

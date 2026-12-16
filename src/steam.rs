@@ -201,18 +201,22 @@ fn prepared_browser(
     Ok(browsers)
 }
 
-fn fill_all(browser: &mut Browser, urls: &[String], body: &str) -> (usize, Vec<String>) {
+fn fill_all(
+    browser: &mut Browser,
+    urls: &[String],
+    body: &str,
+) -> (Vec<String>, Vec<(String, String)>) {
     use serde_json::json;
     let mut errors = Vec::new();
     let mut tabs = Vec::new();
     for url in urls {
         match browser.tab(url) {
             Ok(session) => tabs.push((url, session)),
-            Err(error) => errors.push(format!("{url} · {error:#}")),
+            Err(error) => errors.push((url.clone(), format!("{error:#}"))),
         }
     }
     let deadline = Instant::now() + Duration::from_secs(8);
-    let mut filled = 0;
+    let mut filled = Vec::new();
     while !tabs.is_empty() && Instant::now() < deadline {
         tabs.retain(|(url, session)| {
             let expression = format!(
@@ -229,21 +233,21 @@ fn fill_all(browser: &mut Browser, urls: &[String], body: &str) -> (usize, Vec<S
             match result {
                 Ok(reply) => match reply["result"]["value"].as_str() {
                     Some("filled") => {
-                        filled += 1;
+                        filled.push((*url).clone());
                         false
                     }
                     Some("existing") => {
-                        errors.push(format!("{url} · в форме уже есть текст."));
+                        errors.push(((*url).clone(), "В форме уже есть текст.".into()));
                         false
                     }
                     Some("too_long") => {
-                        errors.push(format!("{url} · текст длиннее лимита формы."));
+                        errors.push(((*url).clone(), "Текст длиннее лимита формы.".into()));
                         false
                     }
                     _ => true,
                 },
                 Err(error) => {
-                    errors.push(format!("{url} · {error:#}"));
+                    errors.push(((*url).clone(), format!("{error:#}")));
                     false
                 }
             }
@@ -253,7 +257,10 @@ fn fill_all(browser: &mut Browser, urls: &[String], body: &str) -> (usize, Vec<S
         }
     }
     errors.extend(tabs.into_iter().map(|(url, _)| {
-        format!("{url} · Steam не показал доступную форму. Проверьте вход и права в группе.")
+        (
+            url.clone(),
+            "Steam не показал доступную форму. Проверьте вход и права в группе.".into(),
+        )
     }));
     (filled, errors)
 }
@@ -299,9 +306,21 @@ pub fn open_all(app: &App, targets: &[Target], body: &str) -> Result<usize> {
         match prepared_browser(&path) {
             Ok(mut browsers) => {
                 let browser = browsers.get_mut(&path).expect("prepared browser");
-                let (count, failures) = fill_all(browser, &urls, body);
-                filled += count;
-                errors.extend(failures);
+                let (completed, failures) = fill_all(browser, &urls, body);
+                filled += completed.len();
+                for url in completed {
+                    app.delivery(
+                        "Steam",
+                        &url,
+                        "prepared",
+                        "Форма заполнена. Публикация подтверждается в Steam.",
+                        None,
+                    );
+                }
+                for (url, detail) in failures {
+                    app.delivery("Steam", &url, "failed", &detail, None);
+                    errors.push(format!("{url} · {detail}"));
+                }
             }
             Err(error) => {
                 let label = profiles
@@ -309,10 +328,16 @@ pub fn open_all(app: &App, targets: &[Target], body: &str) -> Result<usize> {
                     .find(|item| item.id == profile.to_string())
                     .map(|item| item.label.as_str())
                     .unwrap_or("Steam");
-                match open(app, profile, &links) {
-                    Ok(()) => errors.push(format!("«{label}» · вкладки открыты. Для заполнения закройте окна этого профиля и запустите открытие заново.")),
-                    Err(fallback) => errors.push(format!("«{label}» · {error:#}. {fallback:#}")),
+                let detail = match open(app, profile, &links) {
+                    Ok(()) => format!(
+                        "«{label}» · вкладки открыты. Для заполнения закройте окна этого профиля и запустите открытие заново."
+                    ),
+                    Err(fallback) => format!("«{label}» · {error:#}. {fallback:#}"),
+                };
+                for url in &urls {
+                    app.delivery("Steam", url, "failed", &detail, None);
                 }
+                errors.push(detail);
             }
         }
     }
@@ -370,15 +395,29 @@ pub fn queue(app: &App, config: &Settings) -> Result<usize> {
     let fingerprint = format!("{:x}", Sha256::digest(body.as_bytes()));
     let created = chrono::Local::now().format("%d.%m.%Y %H:%M").to_string();
     let mut inserted = 0;
+    let mut queued = Vec::new();
     for target in &config.steam_targets {
         let url = group(&target.url)?;
-        inserted += transaction.execute(
+        let count = transaction.execute(
             "INSERT OR IGNORE INTO drafts (profile, url, body, fingerprint, created)
                 SELECT id, ?, ?, ?, ? FROM profiles WHERE id=?",
             params![url, body, fingerprint, created, target.profile.to_string()],
         )?;
+        inserted += count;
+        if count > 0 {
+            queued.push(url);
+        }
     }
     transaction.commit()?;
+    for url in queued {
+        app.delivery(
+            "Steam",
+            &url,
+            "draft",
+            "Черновик доступен на вкладке «Таймер».",
+            None,
+        );
+    }
     app.refresh_steam()?;
     Ok(inserted)
 }

@@ -4,16 +4,16 @@
 
 CS2RATE Publisher помогает подготовить объявление об обмене скинами, добавить скриншоты, выбрать площадки и отслеживать результаты публикаций.
 
-[![Скачать для Windows](https://img.shields.io/badge/Скачать%20для%20Windows-EXE-007d72?style=for-the-badge)](https://github.com/slikscs2/cs2rate-publisher/releases/latest/download/CS2RATE_Publisher.exe)
+[![Скачать для Windows](https://img.shields.io/badge/Установщик%20Windows-MSI-007d72?style=for-the-badge)](https://github.com/slikscs2/cs2rate-publisher/releases/latest/download/CS2RATE_Publisher_Setup.msi)
 
-[Скачать EXE](https://github.com/slikscs2/cs2rate-publisher/releases/latest/download/CS2RATE_Publisher.exe) · [Скачать ZIP](https://github.com/slikscs2/cs2rate-publisher/releases/latest/download/CS2RATE_Publisher_Windows.zip) · [Исходники ZIP](https://github.com/slikscs2/cs2rate-publisher/releases/latest/download/CS2RATE_Publisher_Rust_Source.zip) · [Обновления](updates/) · [Страница проекта](https://slikscs2.github.io/cs2rate-publisher/)
+[Установщик Windows](https://github.com/slikscs2/cs2rate-publisher/releases/latest/download/CS2RATE_Publisher_Setup.msi) · [Портативный EXE](https://github.com/slikscs2/cs2rate-publisher/releases/latest/download/CS2RATE_Publisher.exe) · [ZIP](https://github.com/slikscs2/cs2rate-publisher/releases/latest/download/CS2RATE_Publisher_Windows.zip) · [Исходники ZIP](https://github.com/slikscs2/cs2rate-publisher/releases/latest/download/CS2RATE_Publisher_Rust_Source.zip) · [Обновления](updates/) · [Страница проекта](https://slikscs2.github.io/cs2rate-publisher/)
 
 ![Главная страница CS2RATE Publisher](publisher.png)
 
 ## Установка на Windows
 
-1. Скачай [EXE](https://github.com/slikscs2/cs2rate-publisher/releases/latest/download/CS2RATE_Publisher.exe) и запусти файл напрямую. Если удобнее архив, скачай [ZIP](https://github.com/slikscs2/cs2rate-publisher/releases/latest/download/CS2RATE_Publisher_Windows.zip).
-2. Если скачал ZIP, распакуй его в постоянную папку и запусти **CS2RATE Publisher.exe**. Нужен установленный Google Chrome или Microsoft Edge. Rust и Python для запуска готовой сборки не требуются.
+1. Скачай [установщик MSI](https://github.com/slikscs2/cs2rate-publisher/releases/latest/download/CS2RATE_Publisher_Setup.msi) и открой его. Программа устанавливается для текущего пользователя и появляется в меню «Пуск».
+2. Для запуска из папки скачай [портативный EXE](https://github.com/slikscs2/cs2rate-publisher/releases/latest/download/CS2RATE_Publisher.exe) или распакуй [ZIP](https://github.com/slikscs2/cs2rate-publisher/releases/latest/download/CS2RATE_Publisher_Windows.zip). Нужен установленный Google Chrome или Microsoft Edge. Rust и Python для запуска готовой сборки не требуются.
 3. При обновлении закрой старую версию перед запуском новой. Настройки и браузерные профили хранятся в `%LOCALAPPDATA%\CS2TradePublisher`.
 
 ## Обновление приложения
@@ -29,6 +29,14 @@ CS2RATE Publisher помогает подготовить объявление �
 - **Аналитика.** Здесь находятся журнал отправок и фильтры ошибок, успешных публикаций и модерации.
 
 Если Steam не показал форму, проверь вход и право публиковать в группе. Если окно профиля уже было открыто отдельно, закрой его и повтори «Открыть все группы Steam».
+
+## Кампании и резервные копии
+
+- Сохраните на главной текст, скриншоты, площадки и расписание в кампанию. Откройте нужную кампанию перед запуском.
+- В предпросмотре можно переключить площадку, увидеть текст, адресатов, доступные скриншоты и замечания.
+- В таймере укажите дни недели и часы работы. Следующий цикл переносится на ближайшее разрешённое время.
+- В аналитике доступен последний результат по каждому чату или группе. Повтор доступен при ошибке до отправки. Неподтверждённые публикации Facebook проверяются через «Проверить отправки».
+- В настройках можно экспортировать и импортировать кампании со скриншотами. После переноса на другой ПК подключите аккаунты и заново назначьте профили Steam.
 
 ## Исходники и сборка
 
@@ -46,6 +54,8 @@ cargo test --release --locked
 ```
 
 Сборка появится в `target\release\cs2-trade-publisher.exe`.
+
+Установщик собирается из [installer/Publisher.wxs](installer/Publisher.wxs) с помощью WiX Toolset 3.14.
 
 ## Авторство
 

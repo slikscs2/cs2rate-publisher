@@ -1206,6 +1206,16 @@
 
         <!-- Две верхние карточки -->
         <div class="cards-grid" id="page-home">
+          <section class="card campaign-panel" aria-label="Кампании">
+            <label>Кампания<select class="input no-icon" id="campaignSelect"></select></label>
+            <label>Название<input class="input no-icon" id="campaignName" maxlength="80" placeholder="Например, Обмен ножей"></label>
+            <div class="row-actions">
+              <button type="button" class="btn-outline-dark" id="campaignLoad" disabled>Открыть</button>
+              <button type="button" class="btn-outline-teal" id="campaignSave">Сохранить кампанию</button>
+              <button type="button" class="text-action" id="campaignDelete" disabled>Удалить</button>
+              <button type="button" class="btn-outline-dark" id="previewOpen">Предпросмотр</button>
+            </div>
+          </section>
 
           <!-- Левая карточка: Объявление -->
           <section class="card">
@@ -1534,6 +1544,14 @@
             <div><span>Черновики Steam</span><strong id="metricDrafts">0</strong></div>
           </div>
           <div id="analyticsJournal"></div>
+          <section class="card workspace-section">
+            <div class="workspace-row"><h3>Результаты по группам</h3>
+              <label>Площадка <select id="deliveryFilter" class="input no-icon">
+                <option value="">Все площадки</option><option>Telegram</option><option>Facebook</option><option>Steam</option>
+              </select></label>
+            </div>
+            <div id="deliveryRows" class="workspace-list"></div>
+          </section>
         </section>
 
         <section class="workspace-page" id="page-timer" aria-labelledby="timerHeading" hidden>
@@ -1548,6 +1566,15 @@
             <section class="card" id="timerFields">
               <h3>Расписание</h3>
               <p>Пустое время первого запуска запускает цикл сразу. Оставьте приложение открытым для следующих циклов.</p>
+              <fieldset class="calendar-fields">
+                <legend>Дни публикаций</legend>
+                <div id="scheduleDays" class="schedule-days"></div>
+                <div class="schedule-grid">
+                  <label>С <input type="time" id="windowFrom" class="input no-icon"></label>
+                  <label>До <input type="time" id="windowTo" class="input no-icon"></label>
+                </div>
+                <p>Пустое окно разрешает публикации весь день. Используется местное время Windows.</p>
+              </fieldset>
             </section>
           </div>
           <section class="card workspace-section">
@@ -1583,6 +1610,14 @@
             <p>CS2RATE Publisher — приложение сайта cs2rate.pro для публикации объявлений об обмене.</p>
             <div><button id="aboutSite" class="btn-outline-dark" type="button">Открыть cs2rate.pro</button></div>
           </section>
+          <section class="card workspace-section">
+            <h3>Резервная копия кампаний</h3>
+            <p>Переносит текст, скриншоты, группы и расписание. На другом ПК подключите аккаунты и назначьте профили Steam.</p>
+            <div class="row-actions">
+              <button type="button" class="btn-outline-dark" id="campaignExport" disabled>Сохранить копию</button>
+              <button type="button" class="btn-outline-dark" id="campaignImport">Импортировать копию</button>
+            </div>
+          </section>
         </section>
         <!-- Нижняя панель действий -->
         <footer class="app-footer">
@@ -1615,6 +1650,18 @@
           </div>
         </footer>
 
+        <dialog id="previewDialog" aria-labelledby="previewHeading">
+          <h2 id="previewHeading">Предпросмотр объявления</h2>
+          <label>Площадка <select id="previewPlatform" class="input no-icon">
+            <option>Telegram</option><option>Facebook</option><option>Steam</option>
+          </select></label>
+          <p id="previewRecipients"></p>
+          <strong id="previewTitle" hidden></strong>
+          <pre id="previewBody"></pre>
+          <div id="previewImages"></div>
+          <p id="previewWarnings" role="status" hidden></p>
+          <div class="prompt-actions"><button type="button" id="previewClose" class="btn-outline-dark">Закрыть</button></div>
+        </dialog>
         <div class="toast" id="toast" role="status"></div>
       </main>
     </div>

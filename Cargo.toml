@@ -1,6 +1,6 @@
 [package]
 name = "cs2-trade-publisher"
-version = "2.5.4"
+version = "2.6.0"
 edition = "2024"
 
 [dependencies]

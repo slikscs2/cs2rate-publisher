@@ -207,6 +207,7 @@ fn record(
         params![state, group, identity],
     )?;
     if count > 0 {
+        app.delivery("Facebook", url.as_str(), state, "", None);
         if let Some((_, label, level)) = STATUSES.iter().find(|(status, _, _)| *status == state) {
             app.emit(format!("Facebook · {label} · {url}"), level);
         }
@@ -406,6 +407,13 @@ async fn publish(
     if !claim(app, group, identity, url, &message, Some(&initial))? {
         return Ok(());
     }
+    app.delivery(
+        "Facebook",
+        url.as_str(),
+        "unknown",
+        "Начата отправка. Ожидается подтверждение Facebook.",
+        None,
+    );
     if inspect_command(page, "submit", group, "", &message, "").await? != true {
         bail!("Нажатие не подтверждено. Запись сохранена для проверки.");
     }
@@ -538,7 +546,17 @@ pub async fn run(
     let profile = app.profile()?;
     let mut page = tokio::select! {
         _ = cancel.cancelled() => return Ok(()),
-        result = Cdp::open(&profile) => result?,
+        result = Cdp::open(&profile) => match result {
+            Ok(page) => page,
+            Err(error) => {
+                for (url, _, can_publish, _) in &work {
+                    if *can_publish {
+                        app.delivery("Facebook", url.as_str(), "failed", &format!("{error:#}"), Some(config));
+                    }
+                }
+                return Err(error);
+            }
+        },
     };
     tokio::select! {
         _ = cancel.cancelled() => (),
@@ -546,6 +564,9 @@ pub async fn run(
             for (url, group, can_publish, deliveries) in work {
                 if let Some(identity) = identity.as_ref().filter(|_| can_publish) {
                     if let Err(error) = publish(app, &mut page, &group, &url, identity, config).await {
+                        if matches!(exists(&app.root, &group, identity), Ok(false)) {
+                            app.delivery("Facebook", url.as_str(), "failed", &format!("{error:#}"), Some(config));
+                        }
                         app.emit(format!("Facebook · {url} · {error:#}"), "error");
                     }
                 }

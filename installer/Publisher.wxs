@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" Name="CS2RATE Publisher" Language="1049" Version="$(var.Version)"
+           Manufacturer="CS2RATE.PRO" UpgradeCode="924A8511-9979-47F0-8634-486FD27681B4">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perUser" Platform="x64" />
+    <MajorUpgrade DowngradeErrorMessage="A newer version of CS2RATE Publisher is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+    <Property Id="ARPURLINFOABOUT" Value="https://cs2rate.pro/" />
+    <Property Id="ARPHELPLINK" Value="https://github.com/slikscs2/cs2rate-publisher" />
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="LocalAppDataFolder">
+        <Directory Id="LocalPrograms" Name="Programs">
+          <Directory Id="INSTALLFOLDER" Name="CS2RATE Publisher">
+            <Component Id="PublisherApp" Guid="FCAB6CD7-31CE-42BB-9959-D51DF4BED321" Win64="yes">
+              <File Id="PublisherExe" Name="CS2RATE Publisher.exe" Source="$(var.PublisherExe)" />
+              <RemoveFolder Id="RemoveInstalledFolder" On="uninstall" />
+              <RemoveFolder Id="RemoveEmptyProgramsFolder" Directory="LocalPrograms" On="uninstall" />
+              <RegistryValue Root="HKCU" Key="Software\CS2RATE\Publisher" Name="Installed"
+                             Type="integer" Value="1" KeyPath="yes" />
+            </Component>
+          </Directory>
+        </Directory>
+      </Directory>
+      <Directory Id="ProgramMenuFolder">
+        <Directory Id="AppMenu" Name="CS2RATE Publisher">
+          <Component Id="PublisherShortcut" Guid="7C9C7596-4FCD-4293-B951-7F66F394FC64" Win64="yes">
+            <Shortcut Id="MenuShortcut" Name="CS2RATE Publisher" Target="[INSTALLFOLDER]CS2RATE Publisher.exe" WorkingDirectory="INSTALLFOLDER" />
+            <RemoveFolder Id="RemovePublisherMenu" On="uninstall" />
+            <RegistryValue Root="HKCU" Key="Software\CS2RATE\Publisher" Name="StartMenu"
+                           Type="integer" Value="1" KeyPath="yes" />
+          </Component>
+        </Directory>
+      </Directory>
+    </Directory>
+    <Feature Id="Publisher" Title="CS2RATE Publisher" Level="1">
+      <ComponentRef Id="PublisherApp" />
+      <ComponentRef Id="PublisherShortcut" />
+    </Feature>
+  </Product>
+</Wix>

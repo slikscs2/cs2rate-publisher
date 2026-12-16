@@ -10,6 +10,7 @@ const chipBoxes = { Telegram: byId("tgChips"), Facebook: byId("fbChips") };
 const inputs = {
   trade: byId("tradeUrl"), api: byId("apiId"), hash: byId("apiHashInput"),
   ad: postText, interval: byId("interval"), first_run: byId("firstRun"),
+  window_from: byId("windowFrom"), window_to: byId("windowTo"),
 };
 let state = null;
 let seenNotice = 0;
@@ -83,7 +84,18 @@ function renderSteamTargets() {
     const profile = profiles.find(profile => profile.id === target.profile);
     const open = makeButton("Открыть группу", () => openSteam("steam_open_group", {profile: target.profile, url: target.url}));
     open.disabled = !profile;
-    return workspaceRow(target.url.replace("https://steamcommunity.com", ""), profile?.label || "Профиль удалён", open,
+    const profileSelect = document.createElement("select");
+    profileSelect.className = "input no-icon";
+    profileSelect.setAttribute("aria-label", "Профиль Steam для " + target.url);
+    profileSelect.append(new Option("Назначить профиль", ""), ...profiles.map(item => new Option(item.label, item.id)));
+    profileSelect.value = profile ? target.profile : "";
+    profileSelect.onchange = () => {
+      if (profileSelect.value) {
+        target.profile = profileSelect.value;
+        renderSteamTargets();
+      }
+    };
+    return workspaceRow(target.url.replace("https://steamcommunity.com", ""), profile?.label || "Назначьте профиль", profileSelect, open,
       makeButton("Убрать", () => {
         steamTargets.splice(index, 1);
         renderSteamTargets();
@@ -195,6 +207,7 @@ function form() {
   [data.approved, data.startup] = checks.map((input) => input.checked);
   data.steam_enabled = byId("steamEnabled").checked;
   data.steam_targets = steamTargets;
+  data.weekdays = [...byId("scheduleDays").querySelectorAll("input:checked")].map(input => Number(input.value));
   return data;
 }
 
@@ -230,6 +243,9 @@ function fillSettings(settings) {
   checks[1].checked = Boolean(settings.startup);
   byId("steamEnabled").checked = Boolean(settings.steam_enabled);
   steamTargets = Array.isArray(settings.steam_targets) ? settings.steam_targets : [];
+  for (const input of byId("scheduleDays").querySelectorAll("input")) {
+    input.checked = (settings.weekdays || [0,1,2,3,4,5,6]).includes(Number(input.value));
+  }
   counter();
 }
 
@@ -378,10 +394,95 @@ function renderAuth(qr, prompt) {
   }
 }
 
+
+let editorRevision = null;
+let campaignStamp = "";
+let deliveryStamp = "";
+
+function renderCampaigns(campaigns) {
+  const stamp = JSON.stringify(campaigns);
+  if (stamp === campaignStamp) return;
+  campaignStamp = stamp;
+  const picker = byId("campaignSelect");
+  const selected = picker.value;
+  const known = new Set([...picker.options].map(option => option.value));
+  const added = campaigns.filter(item => !known.has(item.id));
+  picker.replaceChildren(new Option("Новая кампания", ""), ...campaigns.map(item => new Option(item.name, item.id)));
+  if (campaigns.some(item => item.id === selected)) picker.value = selected;
+  else if (added.length === 1 && known.size > 0) picker.value = added[0].id;
+  byId("campaignExport").disabled = campaigns.length === 0;
+  syncCampaignName();
+}
+
+function syncCampaignName() {
+  const picker = byId("campaignSelect");
+  byId("campaignName").value = picker.value ? picker.selectedOptions[0].textContent : "";
+  byId("campaignDelete").disabled = !picker.value;
+  byId("campaignLoad").disabled = !picker.value || Boolean(state?.busy);
+}
+
+function showPreview() {
+  const platform = byId("previewPlatform").value;
+  const config = form();
+  const body = [config.ad, config.trade].filter(Boolean).join("\n\n");
+  const attachments = platform === "Steam" ? [] : [...document.querySelectorAll("#thumbsGrid .thumb-card img")];
+  const addresses = platform === "Steam" ? config.steam_targets.map(item => item.url)
+    : splitAddresses(config[platform]);
+  byId("previewBody").textContent = body || "Добавьте текст объявления.";
+  byId("previewRecipients").textContent = addresses.length ? addresses.join(" · ") : "Адресаты пока не добавлены.";
+  byId("previewTitle").hidden = platform !== "Steam";
+  if (platform === "Steam") {
+    byId("previewTitle").textContent = body.split(/\r?\n/).find(line => line.trim())?.trim().slice(0, 80) || "";
+  }
+  const previewImages = byId("previewImages");
+  const messages = [];
+  if (platform === "Telegram" && body.length > (attachments.length ? 1024 : 4096)) {
+    messages.push(attachments.length ? "Подпись может превышать лимит Telegram для обычного аккаунта." : "Сообщение превышает 4096 символов.");
+  }
+  if (attachments.some(img => img.complete && !img.naturalWidth)) messages.push("Есть недоступные скриншоты.");
+  if (platform === "Steam" && document.querySelector("#thumbsGrid .thumb-card")) messages.push("В Steam подготовится только текст.");
+  byId("previewWarnings").textContent = messages.join(" ");
+  byId("previewWarnings").hidden = !messages.length;
+  previewImages.replaceChildren(...attachments.map(img => img.cloneNode(false)));
+}
+
+function renderDeliveries(items) {
+  const stamp = JSON.stringify([items, state.busy, byId("deliveryFilter").value]);
+  if (stamp === deliveryStamp) return;
+  deliveryStamp = stamp;
+  const statuses = {
+    published:"Опубликовано", failed:"Ошибка до отправки", unknown:"Результат не подтверждён",
+    moderation:"На модерации", prepared:"Форма заполнена", draft:"Черновик готов",
+    declined:"Отклонено", removed:"Удалено",
+  };
+  const filter = byId("deliveryFilter").value;
+  const rows = items.filter(item => !filter || item.platform === filter);
+  const list = byId("deliveryRows");
+  if (!rows.length) {
+    emptyList(list, "Здесь появятся результаты для отдельных чатов и групп.");
+    return;
+  }
+  list.replaceChildren(...rows.map(item => {
+    const buttons = [];
+    if (item.retry) {
+      const retry = makeButton("Повторить отправку", () => {
+        if (window.confirm("Повторить отправку только в " + item.target + "? Убедитесь, что публикация разрешена.")) {
+          action("retry_delivery", {delivery: item.id, form: {...form(), approved: true}});
+        }
+      });
+      retry.disabled = state.busy;
+      buttons.push(retry);
+    }
+    const detail = [statuses[item.status] || item.status, item.time, item.detail].filter(Boolean).join(" · ");
+    return workspaceRow(item.platform + " · " + item.target, detail, ...buttons);
+  }));
+}
 function render(next) {
-  if (!state) {
+  const loadEditor = !state || next.editor_revision !== editorRevision;
+  if (loadEditor) {
     fillSettings(next.settings);
     byId("appVersion").textContent = "v" + next.version;
+    editorRevision = next.editor_revision;
   }
   if (next.update_version && next.update_version !== state?.update_version) {
     byId("updateTitle").textContent = "Доступно обновление CS2RATE Publisher " + next.update_version;
@@ -393,6 +494,10 @@ function render(next) {
   install.textContent = next.updating ? "Загрузка…" : "Обновить";
   byId("dismissUpdate").disabled = next.updating;
   state = next;
+  if (loadEditor) renderSteamTargets();
+  renderCampaigns(next.campaigns || []);
+  byId("campaignLoad").disabled = !byId("campaignSelect").value || next.busy;
+  renderDeliveries(next.deliveries || []);
   document.body.classList.toggle("no-motion", !next.motion);
   pill.querySelector("span").textContent = next.phase === "waiting"
     ? next.status + " · " + next.countdown : next.status;
@@ -508,6 +613,32 @@ byId("telegramSettings").append(document.querySelector(".auth-tabs"), byId("pane
 byId("facebookSettings").append(byId("fbLoginBtn"));
 byId("appSettings").append(checks[1].closest("label"));
 byId("aboutSite").onclick = () => action("about_site");
+for (const [index, day] of ["Пн","Вт","Ср","Чт","Пт","Сб","Вс"].entries()) {
+  const label = document.createElement("label");
+  const input = document.createElement("input");
+  input.type = "checkbox";
+  input.value = index;
+  input.checked = true;
+  label.append(input, day);
+  byId("scheduleDays").append(label);
+}
+const campaignPicker = byId("campaignSelect");
+campaignPicker.onchange = syncCampaignName;
+byId("campaignSave").onclick = () => action("campaign_save", {
+  campaign: campaignPicker.value || null, campaign_name: byId("campaignName").value, form: form(),
+});
+byId("campaignLoad").onclick = () => action("campaign_load", {campaign: campaignPicker.value, form: form()});
+byId("campaignDelete").onclick = () => {
+  if (campaignPicker.value && window.confirm("Удалить сохранённую кампанию?")) {
+    action("campaign_delete", {campaign: campaignPicker.value});
+  }
+};
+byId("campaignExport").onclick = () => action("campaign_export");
+byId("campaignImport").onclick = () => action("campaign_import");
+byId("deliveryFilter").onchange = () => renderDeliveries(state?.deliveries || []);
+byId("previewOpen").onclick = () => { showPreview(); byId("previewDialog").showModal(); };
+byId("previewPlatform").onchange = showPreview;
+byId("previewClose").onclick = () => byId("previewDialog").close();
 byId("downloadUpdate").onclick = () => action("download_update");
 byId("installUpdate").onclick = () => action("install_update", { form: form() });
 byId("dismissUpdate").onclick = () => {

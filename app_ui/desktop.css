@@ -112,6 +112,31 @@
 .desktop-app .plain-check input { width: auto; accent-color: #31e0ca; }
 .desktop-app .steam-platform .text-action { margin-top: 5px; }
 .desktop-app #steamOpenAll { margin-top: 9px; }
+
+.desktop-app .campaign-panel {
+  grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: end;
+  gap: 10px 14px; padding: 12px 15px;
+}
+.desktop-app .campaign-panel > label { display: grid; gap: 4px; flex: 1 1 145px; color: #b7c8d3; font-size: 13px; }
+.desktop-app .campaign-panel .row-actions { margin-block: 0; }
+.desktop-app .calendar-fields { display: grid; gap: 10px; padding: 12px; border: 1px solid #33525d; border-radius: 8px; }
+.desktop-app .calendar-fields legend { color: #eaf5f8; padding-inline: 5px; font-size: 13px; }
+.desktop-app .calendar-fields label { font-size: 13px; }
+.desktop-app .schedule-days { display: flex; flex-wrap: wrap; gap: 7px; }
+.desktop-app .schedule-days label {
+  display: inline-flex; gap: 5px; align-items: center; padding: 5px 8px;
+  border: 1px solid #33525d; border-radius: 6px; cursor: pointer;
+}
+.desktop-app .schedule-days input { accent-color: var(--accent); }
+.desktop-app #previewBody {
+  white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; margin: 8px 0; padding: 12px;
+  background: #0d1a21; border: 1px solid #33525d; border-radius: 8px;
+}
+.desktop-app #previewDialog label { display: grid; gap: 4px; }
+.desktop-app #previewImages { display: flex; flex-wrap: wrap; gap: 6px; max-height: 155px; overflow-y: auto; }
+.desktop-app #previewImages img { width: 90px; height: 56px; object-fit: cover; border-radius: 4px; }
+.desktop-app #previewWarnings { color: #f0bf75; }
+.desktop-app #previewRecipients { overflow-wrap: anywhere; }
 .desktop-app .steam-copy-hint { color: #b7c8d3; font-size: 12px; line-height: 1.4; margin: 6px 0 0; }
 .desktop-app .update-banner {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;

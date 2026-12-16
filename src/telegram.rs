@@ -313,30 +313,88 @@ pub async fn publish(
 }
 
 async fn publish_inner(app: &App, config: &Settings) -> Result<Option<Duration>> {
-    let connection = connect(app, config).await?;
+    let connection = async {
+        let connection = connect(app, config).await?;
+        ensure!(
+            connection.client.is_authorized().await?,
+            "Войдите в Telegram по номеру или QR-коду."
+        );
+        Ok::<_, anyhow::Error>(connection)
+    }
+    .await;
+    let connection = match connection {
+        Ok(connection) => connection,
+        Err(error) => {
+            for target in entries(&config.telegram) {
+                app.delivery(
+                    "Telegram",
+                    target,
+                    "failed",
+                    &format!("{error:#}"),
+                    Some(config),
+                );
+            }
+            return Err(error);
+        }
+    };
     let client = &connection.client;
-    ensure!(
-        client.is_authorized().await?,
-        "Войдите в Telegram по номеру или QR-коду."
-    );
     for target in entries(&config.telegram) {
-        let result = async { send(client, config, resolve(client, target).await?).await }.await;
-        match result {
-            Ok(()) => app.emit(format!("Публикация в Telegram: {target}"), "success"),
+        let peer = match resolve(client, target).await {
+            Ok(peer) => peer,
             Err(error) => {
-                if let Some(InvocationError::Rpc(rpc)) = error.downcast_ref::<InvocationError>() {
-                    if rpc.is("FLOOD_WAIT")
-                        || rpc.is("SLOWMODE_WAIT")
-                        || rpc.is("FLOOD_PREMIUM_WAIT")
-                    {
-                        let seconds = rpc.value.and_then(|v| u64::try_from(v).ok()).unwrap_or(60);
-                        app.emit(format!("Telegram запросил паузу {seconds} с, отправка в этот цикл остановлена."), "error");
-                        return Ok(Some(Duration::from_secs(seconds)));
-                    }
+                app.delivery(
+                    "Telegram",
+                    target,
+                    "failed",
+                    &format!("{error:#}"),
+                    Some(config),
+                );
+                app.emit(format!("Telegram · {target}: {error:#}"), "error");
+                if let Some(wait) = telegram_wait(app, &error) {
+                    return Ok(Some(wait));
+                }
+                continue;
+            }
+        };
+        app.delivery(
+            "Telegram",
+            target,
+            "unknown",
+            "Начата отправка сообщения.",
+            None,
+        );
+        let result = send(client, config, peer).await;
+        match result {
+            Ok(()) => {
+                app.delivery("Telegram", target, "published", "", None);
+                app.emit(format!("Публикация в Telegram: {target}"), "success");
+            }
+            Err(error) => {
+                app.delivery("Telegram", target, "unknown", &format!("{error:#}"), None);
+                if let Some(wait) = telegram_wait(app, &error) {
+                    return Ok(Some(wait));
                 }
                 app.emit(format!("Telegram · {target}: {error:#}"), "error");
             }
         }
     }
     Ok(None)
+}
+
+fn telegram_wait(app: &App, error: &anyhow::Error) -> Option<Duration> {
+    let InvocationError::Rpc(rpc) = error.downcast_ref::<InvocationError>()? else {
+        return None;
+    };
+    if !rpc.is("FLOOD_WAIT") && !rpc.is("SLOWMODE_WAIT") && !rpc.is("FLOOD_PREMIUM_WAIT") {
+        return None;
+    }
+    let seconds = rpc
+        .value
+        .and_then(|value| u64::try_from(value).ok())
+        .unwrap_or(60);
+    app.emit(
+        format!("Telegram запросил паузу {seconds} с, отправка в этот цикл остановлена."),
+        "error",
+    );
+    Some(Duration::from_secs(seconds))
 }

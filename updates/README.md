@@ -3,9 +3,21 @@
 Сборки Windows и архивы исходников публикуются в [GitHub Releases](https://github.com/slikscs2/cs2rate-publisher/releases). Эта папка содержит журнал изменений.
 
 - [Последний выпуск](https://github.com/slikscs2/cs2rate-publisher/releases/latest)
+- [Установщик Windows](https://github.com/slikscs2/cs2rate-publisher/releases/latest/download/CS2RATE_Publisher_Setup.msi)
 - [Скачать последнюю версию EXE](https://github.com/slikscs2/cs2rate-publisher/releases/latest/download/CS2RATE_Publisher.exe)
 - [Скачать ZIP для Windows](https://github.com/slikscs2/cs2rate-publisher/releases/latest/download/CS2RATE_Publisher_Windows.zip)
 - [Скачать последнюю версию исходников](https://github.com/slikscs2/cs2rate-publisher/releases/latest/download/CS2RATE_Publisher_Rust_Source.zip)
+
+## 2.6.0
+
+- Кампании с текстом, ссылкой на обмен, скриншотами, списком групп и расписанием.
+- Предпросмотр для Telegram, Facebook и Steam.
+- Результаты по площадкам и группам с безопасным повтором при сбое до отправки.
+- Дни недели и доступные часы для циклов.
+- Резервные копии кампаний со скриншотами.
+- Установщик MSI для текущего пользователя и ярлык в меню «Пуск». Портативные EXE и ZIP доступны отдельно.
+
+[Страница выпуска v2.6.0](https://github.com/slikscs2/cs2rate-publisher/releases/tag/v2.6.0)
 
 ## 2.5.4
 

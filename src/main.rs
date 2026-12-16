@@ -1,5 +1,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod calendar;
+mod campaigns;
 mod chrome;
 mod chrome_pipe;
 mod facebook;
@@ -59,6 +61,9 @@ struct Workspace {
     update: Option<updates::Update>,
     updating: bool,
     update_ready: Option<PathBuf>,
+    campaigns: Vec<campaigns::Campaign>,
+    editor_revision: u64,
+    deliveries: Vec<Value>,
 }
 
 impl App {
@@ -128,6 +133,25 @@ impl App {
         Ok(())
     }
 
+    fn delivery(
+        &self,
+        platform: &str,
+        target: &str,
+        status: &str,
+        detail: &str,
+        retry: Option<&Settings>,
+    ) {
+        let result =
+            history::record(&self.root, platform, target, status, detail, retry).and_then(|_| {
+                let mut state = self.state();
+                state.deliveries = history::deliveries(&self.root)?;
+                Ok(())
+            });
+        if let Err(error) = result {
+            self.emit(format!("Журнал групп · {error:#}"), "error");
+        }
+    }
+
     fn form(&self, form: Option<Settings>) -> Result<Settings> {
         let mut config = form.context("Настройки не получены.")?;
         config.images = self.state().config.images.clone();
@@ -189,6 +213,9 @@ struct Action {
     url: Option<String>,
     targets: Option<Vec<steam::Target>>,
     body: Option<String>,
+    campaign: Option<uuid::Uuid>,
+    campaign_name: Option<String>,
+    delivery: Option<String>,
 }
 
 fn app_header(headers: &HeaderMap) -> bool {
@@ -246,6 +273,9 @@ async fn read_state(State(app): State<App>, headers: HeaderMap) -> Response {
         "version": updates::CURRENT_VERSION,
         "update_version": state.update.as_ref().map(|update| update.version.to_string()),
         "updating": state.updating,
+        "campaigns": state.campaigns.iter().map(|campaign| json!({"id":campaign.id,"name":campaign.name})).collect::<Vec<_>>(),
+        "editor_revision": state.editor_revision,
+        "deliveries": state.deliveries,
         "can_verify": state.job.is_none() || state.verify.is_some(),
         "qr": state.qr, "prompt": state.prompt.as_ref().map(|(id, text, masked, _)| (id, text, masked))
     })).into_response()
@@ -369,6 +399,149 @@ fn dispatch(app: &App, request: Action) -> Result<()> {
                 }
             });
         }
+        "campaign_save" => {
+            let name = campaigns::name(request.campaign_name.as_deref().unwrap_or_default())?;
+            let draft = campaigns::clean(app.form(request.form)?);
+            let mut state = app.state();
+            ensure!(!state.selecting, "Дождитесь закрытия окна выбора файла.");
+            let mut list = state.campaigns.clone();
+            if let Some(id) = request.campaign {
+                let item = list
+                    .iter_mut()
+                    .find(|item| item.id == id)
+                    .context("Кампания не найдена.")?;
+                item.name = name;
+                item.draft = draft;
+            } else {
+                list.push(campaigns::Campaign {
+                    id: uuid::Uuid::new_v4(),
+                    name,
+                    draft,
+                });
+            }
+            campaigns::save(&app.root, &list)?;
+            state.campaigns = list;
+            drop(state);
+            app.notify("Кампания сохранена.".into());
+        }
+        "campaign_load" => {
+            let id = request.campaign.context("Выберите кампанию.")?;
+            let current = app.form(request.form)?;
+            let mut draft = {
+                let state = app.state();
+                ensure!(
+                    state.job.is_none() && !state.selecting,
+                    "Остановите текущий цикл и закройте окно выбора файла."
+                );
+                state
+                    .campaigns
+                    .iter()
+                    .find(|item| item.id == id)
+                    .context("Кампания не найдена.")?
+                    .draft
+                    .clone()
+            };
+            draft.api = current.api;
+            draft.hash = current.hash;
+            draft.startup = current.startup;
+            app.save(draft)?;
+            let mut state = app.state();
+            state.images_revision += 1;
+            state.editor_revision += 1;
+        }
+        "campaign_delete" => {
+            let id = request.campaign.context("Выберите кампанию.")?;
+            let mut state = app.state();
+            ensure!(!state.selecting, "Дождитесь закрытия окна выбора файла.");
+            let mut list = state.campaigns.clone();
+            list.retain(|item| item.id != id);
+            campaigns::save(&app.root, &list)?;
+            state.campaigns = list;
+        }
+        "campaign_export" | "campaign_import" => {
+            let mut state = app.state();
+            ensure!(!state.selecting, "Дождитесь закрытия окна выбора файла.");
+            let export = request.action == "campaign_export";
+            let list = state.campaigns.clone();
+            ensure!(
+                !export || !list.is_empty(),
+                "Сначала сохраните хотя бы одну кампанию."
+            );
+            state.selecting = true;
+            drop(state);
+            let app = app.clone();
+            let root = app.root.clone();
+            tokio::spawn(async move {
+                let task = tokio::task::spawn_blocking(
+                    move || -> Result<Option<Vec<campaigns::Campaign>>> {
+                        let picker = rfd::FileDialog::new()
+                            .add_filter("Кампании CS2RATE Publisher", &["json"]);
+                        if export {
+                            if let Some(path) =
+                                picker.set_file_name("CS2RATE-campaigns.json").save_file()
+                            {
+                                campaigns::export(&path, list)?;
+                                return Ok(Some(Vec::new()));
+                            }
+                        } else if let Some(path) = picker.pick_file() {
+                            return Ok(Some(campaigns::import(&root, &path)?));
+                        }
+                        Ok(None)
+                    },
+                )
+                .await;
+                let task = {
+                    let mut state = app.state();
+                    state.selecting = false;
+                    match task {
+                        Ok(Ok(Some(list))) if !export => {
+                            state.campaigns = list;
+                            Ok(Ok(Some(Vec::new())))
+                        }
+                        result => result,
+                    }
+                };
+                match task {
+                    Ok(Ok(Some(_))) if export => app.notify("Резервная копия сохранена.".into()),
+                    Ok(Ok(Some(_))) => app.notify("Кампании добавлены из резервной копии.".into()),
+                    Ok(Ok(None)) => (),
+                    Ok(Err(error)) => app.fail(format!("Резервная копия · {error:#}")),
+                    Err(error) => app.fail(error),
+                }
+            });
+        }
+        "retry_delivery" => {
+            let id = request.delivery.as_deref().context("Выберите отправку.")?;
+            let current = app.form(request.form)?;
+            let (platform, target, mut draft) = history::retry(&app.root, id)?;
+            draft.api = current.api;
+            draft.hash = current.hash;
+            draft.approved = current.approved;
+            draft.telegram_enabled = platform == "Telegram";
+            draft.facebook_enabled = platform == "Facebook";
+            draft.steam_enabled = false;
+            if draft.telegram_enabled {
+                draft.telegram = target.clone();
+            }
+            if draft.facebook_enabled {
+                draft.facebook = target.clone();
+            }
+            draft.validate()?;
+            let cancel = app.begin("Повтор отправки…")?;
+            let app = app.clone();
+            tokio::spawn(async move {
+                let result = if draft.telegram_enabled {
+                    telegram::publish(&app, &draft, &cancel).await.map(|_| ())
+                } else {
+                    facebook::run(&app, &draft, false, &cancel).await
+                };
+                if let Err(error) = result {
+                    app.fail(format!("{error:#}"));
+                }
+                app.refresh_pending();
+                app.finish();
+            });
+        }
         "save" => {
             app.save(app.form(request.form)?)?;
             app.emit("Настройки сохранены.", "success");
@@ -440,6 +613,7 @@ fn dispatch(app: &App, request: Action) -> Result<()> {
         "start" => {
             let config = app.form(request.form)?;
             let (minutes, first) = config.validate()?;
+            let window = calendar::Window::parse(&config)?;
             if config.steam_enabled {
                 let profiles = app.state().steam_profiles.clone();
                 for target in &config.steam_targets {
@@ -463,7 +637,11 @@ fn dispatch(app: &App, request: Action) -> Result<()> {
             }
             let app = app.clone();
             tokio::spawn(async move {
-                schedule(&app, config, minutes, first, &cancel, &verify).await;
+                if let Err(error) =
+                    schedule(&app, config, minutes, first, &window, &cancel, &verify).await
+                {
+                    app.fail(format!("{error:#}"));
+                }
                 app.finish();
             });
         }
@@ -536,19 +714,25 @@ async fn schedule(
     config: Settings,
     interval: u64,
     first: Option<NaiveTime>,
+    window: &calendar::Window,
     cancel: &CancellationToken,
     verify: &Notify,
-) {
-    let now = Local::now().naive_local();
-    let mut delay = first
+) -> Result<()> {
+    use chrono::TimeZone;
+    let start = Local::now();
+    let now = start.naive_local();
+    let mut next = first
         .map(|first| {
             let mut when = now.date().and_time(first);
             if when <= now {
                 when += TimeDelta::days(1);
             }
-            (when - now).to_std().unwrap_or_default()
+            Local
+                .from_local_datetime(&when)
+                .earliest()
+                .unwrap_or_else(|| start + (when - now))
         })
-        .unwrap_or_default();
+        .unwrap_or(start);
     app.emit("Расписание запущено.", "info");
     let check_facebook = config.facebook_enabled && !config.facebook.trim().is_empty();
     let mut next_check = if first.is_some() {
@@ -561,6 +745,9 @@ async fn schedule(
         if cancel.is_cancelled() {
             break;
         }
+        let delay = (window.next(next)? - Local::now())
+            .to_std()
+            .unwrap_or_default();
         if !delay.is_zero() {
             let start = Instant::now();
             let end = start + delay;
@@ -593,6 +780,10 @@ async fn schedule(
         }
         if cancel.is_cancelled() {
             break;
+        }
+        if !window.allows(Local::now()) {
+            next = Local::now();
+            continue;
         }
         {
             let mut state = app.state();
@@ -635,9 +826,10 @@ async fn schedule(
         tokio::join!(telegram, facebook);
         next_check = Instant::now() + Duration::from_secs(60);
         app.state().publishing = false;
-        delay = Duration::from_secs(interval * 60);
+        next = Local::now() + TimeDelta::minutes(interval as i64);
     }
     app.emit("Расписание остановлено.", "info");
+    Ok(())
 }
 
 async fn thumbnail(
@@ -736,6 +928,9 @@ async fn run() -> Result<()> {
             update: None,
             updating: false,
             update_ready: self_update::ready_marker(),
+            campaigns: campaigns::load(&root)?,
+            editor_revision: 0,
+            deliveries: history::deliveries(&root)?,
         })),
         root: Arc::new(root),
         origin,
