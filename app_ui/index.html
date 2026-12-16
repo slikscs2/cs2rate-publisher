@@ -1195,6 +1195,14 @@
           </button>
         </div>
 
+        <aside class="card update-banner" id="updateBanner" aria-labelledby="updateTitle" hidden>
+          <strong id="updateTitle" role="status"></strong>
+          <div class="row-actions">
+            <button type="button" class="btn-outline-teal" id="downloadUpdate">Скачать EXE</button>
+            <button type="button" class="btn-outline-dark" id="dismissUpdate">Позже</button>
+          </div>
+        </aside>
+
         <!-- Две верхние карточки -->
         <div class="cards-grid" id="page-home">
 
@@ -1579,7 +1587,7 @@
         <footer class="app-footer">
           <div class="version-badge">
             <span class="version-dot"></span>
-            <span>v2.5.2</span>
+            <span id="appVersion"></span>
           </div>
 
           <div class="footer-actions">

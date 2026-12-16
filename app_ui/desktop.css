@@ -113,6 +113,11 @@
 .desktop-app .steam-platform .text-action { margin-top: 5px; }
 .desktop-app #steamOpenAll { margin-top: 9px; }
 .desktop-app .steam-copy-hint { color: #b7c8d3; font-size: 12px; line-height: 1.4; margin: 6px 0 0; }
+.desktop-app .update-banner {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 8px 14px; padding: 10px 14px; border-color: #347d78;
+}
+.desktop-app .update-banner strong { font-size: 14px; }
 .desktop-app .text-action {
   color: #a4eadf; background: none; border: 0; padding: 5px; text-decoration: underline;
   cursor: pointer; font: inherit; font-size: 12px;

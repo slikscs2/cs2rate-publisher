@@ -7,6 +7,14 @@
 - [Скачать ZIP для Windows](https://github.com/slikscs2/cs2rate-publisher/releases/latest/download/CS2RATE_Publisher_Windows.zip)
 - [Скачать последнюю версию исходников](https://github.com/slikscs2/cs2rate-publisher/releases/latest/download/CS2RATE_Publisher_Rust_Source.zip)
 
+## 2.5.3
+
+- При запуске приложение проверяет последний стабильный выпуск на GitHub.
+- Для новой версии появляется кнопка «Скачать EXE». Загрузка начинается по нажатию через браузер.
+- Проверка обновлений работает в фоне, поэтому можно сразу пользоваться приложением.
+
+[Страница выпуска v2.5.3](https://github.com/slikscs2/cs2rate-publisher/releases/tag/v2.5.3)
+
 ## 2.5.2
 
 - «Открыть все группы Steam» открывает группы в назначенных браузерных профилях и заполняет доступные формы. Финальную публикацию подтверждает пользователь.

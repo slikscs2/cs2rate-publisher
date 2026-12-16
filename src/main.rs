@@ -7,6 +7,7 @@ mod history;
 mod settings;
 mod steam;
 mod telegram;
+mod updates;
 
 use anyhow::{Context, Result, bail, ensure};
 use axum::{
@@ -53,6 +54,7 @@ struct Workspace {
     pending: usize,
     steam_profiles: Value,
     steam_drafts: Value,
+    update: Option<updates::Update>,
 }
 
 impl App {
@@ -233,6 +235,8 @@ async fn read_state(State(app): State<App>, headers: HeaderMap) -> Response {
         "motion": true, "logs": state.logs, "notice": state.notice, "feedback": "",
         "busy": state.job.is_some(), "publishing": state.publishing, "pending": state.pending,
         "steam_profiles": state.steam_profiles, "steam_drafts": state.steam_drafts,
+        "version": updates::CURRENT_VERSION,
+        "update_version": state.update.as_ref().map(|update| update.version.to_string()),
         "can_verify": state.job.is_none() || state.verify.is_some(),
         "qr": state.qr, "prompt": state.prompt.as_ref().map(|(id, text, masked, _)| (id, text, masked))
     })).into_response()
@@ -308,6 +312,17 @@ fn dispatch(app: &App, request: Action) -> Result<()> {
         "about_site" => {
             std::process::Command::new("explorer.exe")
                 .arg("https://cs2rate.pro/")
+                .spawn()?;
+        }
+        "download_update" => {
+            let url = app
+                .state()
+                .update
+                .as_ref()
+                .map(|update| update.download_url.clone())
+                .context("Обновление пока недоступно.")?;
+            std::process::Command::new("explorer.exe")
+                .arg(url)
                 .spawn()?;
         }
         "save" => {
@@ -674,6 +689,7 @@ async fn run() -> Result<()> {
             pending: 0,
             steam_profiles: json!([]),
             steam_drafts: json!([]),
+            update: None,
         })),
         root: Arc::new(root),
         origin,
@@ -682,6 +698,12 @@ async fn run() -> Result<()> {
     app.emit("Укажите группы и нажмите «Запустить».", "info");
     app.refresh_pending();
     app.refresh_steam()?;
+    let update_app = app.clone();
+    tokio::spawn(async move {
+        if let Ok(Some(update)) = updates::available().await {
+            update_app.state().update = Some(update);
+        }
+    });
     let token = format!("/{}", uuid::Uuid::new_v4().simple());
     let pages = Router::new()
         .route(&format!("{token}/"), get(|| async { asset("text/html; charset=utf-8", include_str!("../app_ui/index.html")) }))

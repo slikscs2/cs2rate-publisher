@@ -14,6 +14,7 @@ const inputs = {
 let state = null;
 let seenNotice = 0;
 let lastFeedback = "";
+let dismissedUpdate = null;
 let lastImageRevision = -1;
 let lastImageCount = 0;
 let previousLogs = "";
@@ -378,7 +379,14 @@ function renderAuth(qr, prompt) {
 }
 
 function render(next) {
-  if (!state) fillSettings(next.settings);
+  if (!state) {
+    fillSettings(next.settings);
+    byId("appVersion").textContent = "v" + next.version;
+  }
+  if (next.update_version && next.update_version !== state?.update_version) {
+    byId("updateTitle").textContent = "Доступно обновление CS2RATE Publisher " + next.update_version;
+  }
+  byId("updateBanner").hidden = !next.update_version || next.update_version === dismissedUpdate;
   state = next;
   document.body.classList.toggle("no-motion", !next.motion);
   pill.querySelector("span").textContent = next.phase === "waiting"
@@ -495,6 +503,11 @@ byId("telegramSettings").append(document.querySelector(".auth-tabs"), byId("pane
 byId("facebookSettings").append(byId("fbLoginBtn"));
 byId("appSettings").append(checks[1].closest("label"));
 byId("aboutSite").onclick = () => action("about_site");
+byId("downloadUpdate").onclick = () => action("download_update");
+byId("dismissUpdate").onclick = () => {
+  dismissedUpdate = state?.update_version;
+  byId("updateBanner").hidden = true;
+};
 byId("goSteamSettings").onclick = () => {
   showPage("settings");
   byId("steamProfileName").focus();
