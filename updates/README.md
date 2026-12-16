@@ -7,6 +7,15 @@
 - [Скачать ZIP для Windows](https://github.com/slikscs2/cs2rate-publisher/releases/latest/download/CS2RATE_Publisher_Windows.zip)
 - [Скачать последнюю версию исходников](https://github.com/slikscs2/cs2rate-publisher/releases/latest/download/CS2RATE_Publisher_Rust_Source.zip)
 
+## 2.5.4
+
+- Кнопка «Обновить» скачивает новый EXE, проверяет размер и SHA-256, заменяет программу и перезапускает её.
+- Если новая версия не открывается, восстанавливается предыдущий EXE.
+- Управление расписанием при установке обновления приостанавливается. Настройки и браузерные профили остаются в той же папке данных.
+- Прямое скачивание EXE остаётся доступным.
+
+[Страница выпуска v2.5.4](https://github.com/slikscs2/cs2rate-publisher/releases/tag/v2.5.4)
+
 ## 2.5.3
 
 - При запуске приложение проверяет последний стабильный выпуск на GitHub.

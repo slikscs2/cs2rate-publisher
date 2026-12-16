@@ -387,6 +387,11 @@ function render(next) {
     byId("updateTitle").textContent = "Доступно обновление CS2RATE Publisher " + next.update_version;
   }
   byId("updateBanner").hidden = !next.update_version || next.update_version === dismissedUpdate;
+  const install = byId("installUpdate");
+  install.disabled = next.busy;
+  install.title = next.busy && !next.updating ? "Остановите текущую операцию для обновления" : "";
+  install.textContent = next.updating ? "Загрузка…" : "Обновить";
+  byId("dismissUpdate").disabled = next.updating;
   state = next;
   document.body.classList.toggle("no-motion", !next.motion);
   pill.querySelector("span").textContent = next.phase === "waiting"
@@ -504,6 +509,7 @@ byId("facebookSettings").append(byId("fbLoginBtn"));
 byId("appSettings").append(checks[1].closest("label"));
 byId("aboutSite").onclick = () => action("about_site");
 byId("downloadUpdate").onclick = () => action("download_update");
+byId("installUpdate").onclick = () => action("install_update", { form: form() });
 byId("dismissUpdate").onclick = () => {
   dismissedUpdate = state?.update_version;
   byId("updateBanner").hidden = true;

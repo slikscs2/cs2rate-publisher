@@ -9,9 +9,12 @@ const RELEASES: &str = "https://api.github.com/repos/slikscs2/cs2rate-publisher/
 const DOWNLOADS: &str = "https://github.com/slikscs2/cs2rate-publisher/releases/download";
 const EXE: &str = "CS2RATE_Publisher.exe";
 
+#[derive(Clone)]
 pub struct Update {
     pub version: Version,
     pub download_url: String,
+    pub size: u64,
+    pub sha256: String,
 }
 
 #[derive(Deserialize)]
@@ -27,6 +30,7 @@ struct Asset {
     name: String,
     state: String,
     size: u64,
+    digest: Option<String>,
     browser_download_url: String,
 }
 
@@ -40,18 +44,22 @@ impl Release {
             return None;
         }
         let download_url = format!("{DOWNLOADS}/v{version}/{EXE}");
-        self.assets
-            .iter()
-            .any(|asset| {
-                asset.name == EXE
-                    && asset.state == "uploaded"
-                    && asset.size > 0
-                    && asset.browser_download_url == download_url
-            })
-            .then_some(Update {
-                version,
-                download_url,
-            })
+        let asset = self.assets.iter().find(|asset| {
+            asset.name == EXE
+                && asset.state == "uploaded"
+                && (1..=128 * 1024 * 1024).contains(&asset.size)
+                && asset.browser_download_url == download_url
+        })?;
+        let sha256 = asset.digest.as_deref()?.strip_prefix("sha256:")?;
+        if sha256.len() != 64 || !sha256.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return None;
+        }
+        Some(Update {
+            version,
+            download_url,
+            size: asset.size,
+            sha256: sha256.to_ascii_lowercase(),
+        })
     }
 }
 
@@ -85,6 +93,7 @@ mod tests {
             "tag_name": version, "draft": false, "prerelease": false,
             "assets": [{
                 "name": EXE, "state": "uploaded", "size": 1,
+                "digest": format!("sha256:{}", "a".repeat(64)),
                 "browser_download_url": format!("{DOWNLOADS}/{version}/{EXE}")
             }]
         }))
@@ -122,6 +131,9 @@ mod tests {
         assert!(candidate.newer_than(&installed).is_none());
         let mut candidate = release("v2.5.3");
         candidate.assets.clear();
+        assert!(candidate.newer_than(&installed).is_none());
+        let mut candidate = release("v2.5.3");
+        candidate.assets[0].digest = None;
         assert!(candidate.newer_than(&installed).is_none());
     }
 

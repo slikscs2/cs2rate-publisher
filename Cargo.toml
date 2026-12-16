@@ -1,6 +1,6 @@
 [package]
 name = "cs2-trade-publisher"
-version = "2.5.3"
+version = "2.5.4"
 edition = "2024"
 
 [dependencies]
@@ -26,4 +26,4 @@ tokio-tungstenite = "0.29"
 tokio-util = "0.7"
 url = "2"
 uuid = { version = "1", features = ["v4", "serde"] }
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Pipes", "Win32_System_Threading"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Pipes", "Win32_System_Threading"] }

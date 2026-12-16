@@ -4,6 +4,7 @@ mod chrome;
 mod chrome_pipe;
 mod facebook;
 mod history;
+mod self_update;
 mod settings;
 mod steam;
 mod telegram;
@@ -36,6 +37,7 @@ struct App {
     origin: Arc<str>,
     inner: Arc<Mutex<Workspace>>,
     isolated: bool,
+    shutdown: CancellationToken,
 }
 
 struct Workspace {
@@ -55,6 +57,8 @@ struct Workspace {
     steam_profiles: Value,
     steam_drafts: Value,
     update: Option<updates::Update>,
+    updating: bool,
+    update_ready: Option<PathBuf>,
 }
 
 impl App {
@@ -145,6 +149,7 @@ impl App {
         state.verify = None;
         state.waiting = None;
         state.publishing = false;
+        state.updating = false;
         state.qr = Value::Null;
         state.prompt = None;
         state.status = "Готово к настройке".into();
@@ -197,7 +202,10 @@ async fn read_state(State(app): State<App>, headers: HeaderMap) -> Response {
     if !app_header(&headers) {
         return StatusCode::FORBIDDEN.into_response();
     }
-    let state = app.state();
+    let mut state = app.state();
+    if let Some(marker) = state.update_ready.take() {
+        self_update::signal_ready(marker);
+    }
     let (progress, countdown) = state
         .waiting
         .map(|(start, end)| {
@@ -237,6 +245,7 @@ async fn read_state(State(app): State<App>, headers: HeaderMap) -> Response {
         "steam_profiles": state.steam_profiles, "steam_drafts": state.steam_drafts,
         "version": updates::CURRENT_VERSION,
         "update_version": state.update.as_ref().map(|update| update.version.to_string()),
+        "updating": state.updating,
         "can_verify": state.job.is_none() || state.verify.is_some(),
         "qr": state.qr, "prompt": state.prompt.as_ref().map(|(id, text, masked, _)| (id, text, masked))
     })).into_response()
@@ -324,6 +333,41 @@ fn dispatch(app: &App, request: Action) -> Result<()> {
             std::process::Command::new("explorer.exe")
                 .arg(url)
                 .spawn()?;
+        }
+        "install_update" => {
+            let update = app
+                .state()
+                .update
+                .clone()
+                .context("Обновление пока недоступно.")?;
+            let draft = app.form(request.form)?;
+            let cancel = app.begin("Загрузка обновления…")?;
+            app.state().updating = true;
+            let app = app.clone();
+            tokio::spawn(async move {
+                let prepared = tokio::select! {
+                    biased;
+                    _ = cancel.cancelled() => {
+                        app.finish();
+                        return;
+                    }
+                    prepared = self_update::prepare(&update) => prepared,
+                };
+                let result = prepared.and_then(|prepared| {
+                    ensure!(!cancel.is_cancelled(), "Обновление отменено.");
+                    app.save(draft)?;
+                    prepared.handoff()
+                });
+                match result {
+                    Ok(()) => app.shutdown.cancel(),
+                    Err(error) => {
+                        if !cancel.is_cancelled() {
+                            app.fail(format!("Не удалось обновить приложение. {error:#}"));
+                        }
+                        app.finish();
+                    }
+                }
+            });
         }
         "save" => {
             app.save(app.form(request.form)?)?;
@@ -690,10 +734,13 @@ async fn run() -> Result<()> {
             steam_profiles: json!([]),
             steam_drafts: json!([]),
             update: None,
+            updating: false,
+            update_ready: self_update::ready_marker(),
         })),
         root: Arc::new(root),
         origin,
         isolated,
+        shutdown: CancellationToken::new(),
     };
     app.emit("Укажите группы и нажмите «Запустить».", "info");
     app.refresh_pending();
@@ -727,13 +774,17 @@ async fn run() -> Result<()> {
     let url = format!("{}{token}/", app.origin);
     if serve {
         println!("{url}");
-        axum::serve(listener, pages).await?;
+        tokio::select! {
+            result = axum::serve(listener, pages) => result?,
+            _ = app.shutdown.cancelled() => (),
+        }
     } else {
         let ui_dir = tempfile::tempdir()?;
         let argument = format!("--app={url}");
         let mut browser = chrome::launch(ui_dir.path(), &[&argument, "--window-size=1440,1010"])?;
         tokio::select! {
             result = axum::serve(listener, pages) => result?,
+            _ = app.shutdown.cancelled() => (),
             result = browser.wait() => {
                 if let Some(job) = app.state().job.clone() { job.cancel(); }
                 result?;
@@ -750,7 +801,13 @@ fn write_error(path: &Path, error: &anyhow::Error) {
 
 #[tokio::main]
 async fn main() {
-    if let Err(error) = run().await {
+    let mut arguments = std::env::args_os().skip(1);
+    let result = if arguments.next().as_deref() == Some(std::ffi::OsStr::new("--apply-update")) {
+        self_update::apply(arguments)
+    } else {
+        run().await
+    };
+    if let Err(error) = result {
         write_error(
             &std::env::temp_dir().join("cs2-trade-publisher-error.txt"),
             &error,
